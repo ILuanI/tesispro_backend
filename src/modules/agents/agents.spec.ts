@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
-import { authorizeTool, localRoute, agentIds, isGreeting } from './registry.js';
+import { authorizeTool, localRoute, agentIds, isGreeting, isInfoRequest } from './registry.js';
 import { localAnswer } from '../ai/faq.js';
 import { TurnBudget } from '../ai/ai.service.js';
 import { checkSecret } from './agents.controller.js';
 import { initialState } from '../ai/state.js';
-import { turnInput, presentation } from './agents.service.js';
+import { turnInput, presentation, welcome } from './agents.service.js';
 import { selectTool } from './executor.js';
 describe('Políticas del orquestador',()=>{
   it('distingue solicitudes mixtas y exige priorizar más de dos especialidades',()=>{
@@ -47,8 +47,18 @@ describe('Políticas del orquestador',()=>{
     expect(localRoute('jhjjkijkjkjkh')).toBeNull();
   });
   it('la presentación invita a contar la etapa y lista los paquetes vigentes',()=>{
-    expect(presentation([{name:'Inicio de investigación'}])).toMatch(/soy Tesi[\s\S]*Inicio de investigación[\s\S]*etapa/);
-    expect(presentation([])).not.toMatch(/Paquetes disponibles/);
+    expect(presentation([{name:'Desarrollo de tesis'},{name:'Inicio de investigación'}]))
+      .toMatch(/soy Tesi[\s\S]*Desarrollo de tesis e Inicio de investigación\.[\s\S]*etapa/);
+    expect(presentation([])).not.toMatch(/paquetes/);
+    expect(welcome).toBe('Hola, soy Tesi de TesisPro. ¿En qué te puedo ayudar con tu tesis?');
+  });
+  it('reconoce los mensajes predeterminados de anuncios y publicaciones en redes',()=>{
+    for(const text of ['Hola, quiero más información','¡Hola! Quiero más información sobre esto.','¿Puedo obtener más información sobre esto?',
+      'Me interesa','Info','Hola, estoy interesada en sus servicios','Quisiera más detalles por favor','Buenas tardes, me gustaría saber más'])
+      expect(isInfoRequest(text),text).toBe(true);
+    for(const text of ['Hola','Quiero información sobre el precio','Me interesa saber cuánto cuesta','Quiero ayuda con mi hipótesis','más'])
+      expect(isInfoRequest(text),text).toBe(false);
+    expect(localRoute('Hola, quiero más información')).toEqual(['marketing']);
   });
   it('la FAQ solo descarta sin IA lo claramente ajeno o los intentos de cambiar reglas',()=>{
     for(const text of ['¿Manejan Turnitin?','¿Qué entregables recibo?','¿Cómo redacto mis objetivos?','¿Atienden por las tardes en horario de oficina?'])

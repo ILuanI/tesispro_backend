@@ -24,6 +24,22 @@ export function isGreeting(message:string) {
     && words.some(word => !['que','tal','como','estas','esta','estan','ok','okay','vale','mil'].includes(word));
 }
 
+const infoWords = new Set(['quiero','quisiera','queria','me','gustaria','mas','informacion','info','informes','detalles','sobre','acerca','de','del',
+  'esto','eso','este','servicio','servicios','el','la','los','las','lo','un','una','su','sus','por','favor','porfa','puedo','puedes','pueden','podrian',
+  'obtener','tener','recibir','saber','pedir','solicitar','solicito','necesito','interesa','interesado','interesada','estoy','vi','anuncio','publicacion',
+  'post','promocion','ustedes','darme','dar','brindar','brindarme','enviar','enviarme','mandar','mandarme','a','y','en','tesispro','tesis','q','que']);
+const infoCore = ['informacion','info','informes','detalles','interesa','interesado','interesada','saber'];
+/**
+ * Mensaje predeterminado de un anuncio o publicación en redes («Hola, quiero más información»,
+ * «¿Puedo obtener más información sobre esto?», «Me interesa»): pide información sin una consulta concreta.
+ */
+export function isInfoRequest(message:string) {
+  const words = normalize(message).replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean)
+    .filter(word => infoWords.has(word) || !greetingWords.has(word));
+  return words.length > 0 && words.length <= 14 && words.every(word => infoWords.has(word))
+    && words.some(word => infoCore.includes(word));
+}
+
 export function localRoute(message:string): AgentId[] | null {
   const t=normalize(message), found:AgentId[]=[];
   if (/\b(pague|pagado|comprobante|saldo|deuda|cuota|cuotas|financiamiento|formas de pago|modalidades de pago)\b/.test(t)) found.push('cobranza');
@@ -32,7 +48,7 @@ export function localRoute(message:string): AgentId[] | null {
   if (/\b(reclamo|queja|incidencia|insatisfecho|seguimiento|mi contrato|mi proyecto(?! de (tesis|investigacion)))\b/.test(t)) found.push('postventa');
   if (/\b(hipotesis|muestra|metodologia|normas apa|marco teorico)\b/.test(t)) found.push('academico');
   if (found.length) return found;
-  if (isGreeting(message) || /que servicios|informacion general|recursos gratuitos|\bq(ue)? (haces|hacen|ofreces|ofrecen)\b|a que se dedican|quien eres|\bq(ue)? informacion/.test(t)) return ['marketing'];
+  if (isGreeting(message) || isInfoRequest(message) || /que servicios|informacion general|recursos gratuitos|\bq(ue)? (haces|hacen|ofreces|ofrecen)\b|a que se dedican|quien eres|\bq(ue)? informacion/.test(t)) return ['marketing'];
   // Pedir ayuda con la tesis es buscar un servicio: el negociador entiende la necesidad y orienta.
   if (/\b(ayuda|ayudar|ayudarme|asesoria|apoyo|acompanamiento|orientacion)\b.{0,30}\b(tesis|investigacion|proyecto de tesis)\b/.test(t)) return ['negociador'];
   return null;

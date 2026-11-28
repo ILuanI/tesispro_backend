@@ -11,7 +11,7 @@ import { initialState, requestSchema, stateSchema, proposal, qualifyStage } from
 import { packageServices, publicPackageSchema, type NegotiationService } from '../ai/packages.js';
 import { commercialTurn } from '../ai/commercial-turn.js';
 import { customerText } from '../ai/reply-format.js';
-import { agentIds, registry, localRoute, normalize, authorizeTool, isGreeting, type AgentId } from './registry.js';
+import { agentIds, registry, localRoute, normalize, authorizeTool, isGreeting, isInfoRequest, type AgentId } from './registry.js';
 import { selectTool } from './executor.js';
 import { JourneysService } from '../admin/journeys.service.js';
 import { localWhatsAppAnswer, publicCatalogReply, publicScopeReply, whatsappAiOff, type WhatsAppAiPolicy } from './whatsapp-public.js';
@@ -45,11 +45,15 @@ const routeJSON = {type:'object',additionalProperties:false,properties:{
   tools:{type:'object',additionalProperties:false,required:[...toolAgents],
     properties:Object.fromEntries(toolAgents.map(id=>[id,{type:'string',enum:[...registry[id].tools,'aclarar']}]))},
 },required:['agents','clarify','tools']};
-/** Presentación de Tesi: saludos y consultas generales, sin IA. */
+/** Respuesta a un saludo: breve y sin IA. */
+export const welcome = 'Hola, soy Tesi de TesisPro. ¿En qué te puedo ayudar con tu tesis?';
+/** Presentación de TesisPro: pedidos de información (mensajes de anuncios) y consultas generales, sin IA. */
 export function presentation(catalog:readonly {name:string}[]) {
-  return 'Hola, soy Tesi, de TesisPro. Te acompaño con tu tesis en la etapa en que estés: tema, proyecto, desarrollo, estadística, observaciones del jurado o sustentación.'
-    + (catalog.length ? '\nPaquetes disponibles: '+catalog.slice(0,6).map(c=>c.name).join(', ')+'.' : '')
-    + '\n¿En qué etapa está tu tesis y qué te está costando más?';
+  const names = catalog.slice(0,6).map(c=>c.name);
+  const list = names.length > 1 ? `${names.slice(0,-1).join(', ')} e ${names.at(-1)}` : names[0];
+  return 'Hola, soy Tesi de TesisPro. Te acompañamos con tu tesis en cualquier etapa, desde el tema hasta la sustentación.'
+    + (list ? `\n\nNuestros paquetes: ${list}.` : '')
+    + '\n\n¿En qué etapa está tu tesis?';
 }
 const unavailableSpecialty ='Esta especialidad requiere atención de un asesor en este momento.';
 
@@ -163,7 +167,7 @@ export class AgentsService {
     let agent:AgentId='marketing';
     try {
       const human = begin.attention === 'derivada' || wantsHuman;
-      const greeting = isGreeting(input.message);
+      const greeting = isGreeting(input.message) ? 'saludo' : isInfoRequest(input.message) ? 'informacion' : null;
       const [, aiReserved] = await Promise.all([
         this.db.query("INSERT INTO agente_ejecucion(id_turno,estado) VALUES($1,'procesando') ON CONFLICT(id_turno) DO UPDATE SET estado='procesando',actualizado_en=now()",[input.idTurno]),
         // El cupo diario solo se consume si el turno realmente usará IA.
@@ -189,9 +193,9 @@ export class AgentsService {
       } else if (sensitive) {
         result.reply = 'Por seguridad, no compartas contraseñas ni números de tarjeta por este chat. Si necesitas ayuda, escribe «quiero hablar con un asesor».';
       } else if (greeting) {
-        // Un saludo se responde con la presentación: sin IA, sin cupo diario y sin conocimiento.
+        // Un saludo o un pedido de información genérico (anuncios) se responde sin IA, sin cupo diario y sin conocimiento.
         const disabled = (await this.disabledAgents()).has('marketing');
-        result.reply = disabled ? unavailableSpecialty : presentation(catalog);
+        result.reply = disabled ? unavailableSpecialty : greeting === 'saludo' ? welcome : presentation(catalog);
         if (!disabled) agents = ['marketing'];
       } else if (!aiReserved) {
         // Sin IA disponible: marketing responde por reglas con el catálogo vigente.
@@ -280,7 +284,7 @@ export class AgentsService {
     const text = normalize(input.message);
     const classify = this.ai.options(budget);
     if (id==='marketing') {
-      const tool=isGreeting(input.message)?'catalogo_publico':await this.chooseTool(id,tools?.[id],input.message,classify);
+      const tool=isGreeting(input.message)||isInfoRequest(input.message)?'catalogo_publico':await this.chooseTool(id,tools?.[id],input.message,classify);
       if(tool==='registrar_solicitud') return request('Un asesor revisará tu solicitud de información.');
       if(tool==='faq') return {reply:await answerWithKnowledge(true),requests:[]};
       if(tool==='recursos_publicos') return {reply:await this.publicResourcesReply(),requests:[]};

@@ -347,7 +347,7 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
         await worker.drain();
       }
       expect(send.mock.calls.map(call => call[1])).toEqual([
-        expect.stringContaining('Plan Brisa'), expect.stringContaining('Plan Brisa'),
+        expect.stringMatching(/^Hola, soy Tesi de TesisPro\. ¿En qué te puedo ayudar/), expect.stringContaining('Plan Brisa'),
         expect.stringMatching(/recursos publicados/i), expect.stringContaining('servicio publicado'),
       ]);
       expect(aiFetch).not.toHaveBeenCalled();
@@ -535,7 +535,7 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     const before = await usage();
     await webhook([change([message('greet', 'Hola buen día')])]).expect(200);
     await worker.drain();
-    expect(send.mock.calls[0][1]).toMatch(/soy Tesi[\s\S]*etapa/i);
+    expect(send.mock.calls[0][1]).toBe('Hola, soy Tesi de TesisPro. ¿En qué te puedo ayudar con tu tesis?');
     expect(aiFetch).not.toHaveBeenCalled();
     expect(await db.query('SELECT calls FROM whatsapp_ai_budget')).toEqual([]);
     expect(await usage()).toBe(before);
