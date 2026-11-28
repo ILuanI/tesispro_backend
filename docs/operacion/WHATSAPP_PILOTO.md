@@ -12,6 +12,10 @@ El módulo está deshabilitado por defecto (`WHATSAPP_ENABLED=false`). Todas las
 
 PostgreSQL conserva el orden por remitente: un mensaje en espera de reintento bloquea los posteriores del mismo remitente. Después de 5 intentos el evento queda `failed`. El texto entrante de la cola se borra al terminar; la conversación queda en el CRM. El token interno de contacto se cifra con `WHATSAPP_SESSION_KEY` (AES-256-GCM).
 
+Los mensajes de texto seguidos de un mismo remitente que ya esperan en la cola se responden en un solo turno (hasta 5 mensajes y 800 caracteres; un mensaje de otro formato corta el grupo). Los agrupados quedan en estado `merged` con `merged_into` apuntando al mensaje que llevó el turno. Un reintento conserva el mismo grupo; lo que llegue después tiene su propio turno. Al empezar cada turno el mensaje se marca como leído y se muestra «escribiendo…» (Cloud API lo retira al responder o a los 25 s).
+
+Para reducir la espera, el orquestador propone en la misma llamada la herramienta de marketing, cobranza o postventa (la aplicación la valida contra el registro), las especialidades de un mismo turno y las dos llamadas del negociador se ejecutan en paralelo, y en Gemini 3 el razonamiento interno se limita con `GEMINI_THINKING_LEVEL` (por defecto `low`).
+
 ## Ventana de 24 horas
 
 Meta solo permite mensajes libres durante las 24 horas siguientes al último mensaje del usuario. Tesi responde siempre a un mensaje entrante, así que no usa plantillas. Antes de enviar se comprueba la ventana; si venció (por ejemplo, tras reintentos), el mensaje se omite.

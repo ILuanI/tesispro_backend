@@ -10,6 +10,9 @@ import type { SendResult } from './whatsapp-cloud.client.js';
 
 const maxAttempts = 5;
 const windowMs = 24 * 60 * 60 * 1000;
+/** Mensajes de texto en espera que se agrupan en un turno (límite del mensaje de un turno: 800). */
+const maxGrouped = 5;
+const maxGroupedChars = 800;
 
 export type WhatsAppJob = {
   id: string;
@@ -18,7 +21,11 @@ export type WhatsAppJob = {
   sender_id: string;
   turn_id: string;
   format: Incoming['format'];
+  /** Texto del turno: el mensaje cabeza y los que se le agruparon, separados por saltos de línea. */
   body: string | null;
+  wamid: string;
+  /** Último mensaje del grupo: se marca como leído con el indicador de escritura. */
+  last_wamid: string;
   lease_id: string;
   attempts: number;
   contact_token: string;
@@ -138,9 +145,45 @@ export class WhatsAppEventsService {
         UPDATE whatsapp_event SET state='processing', lease_id=$2,
           lease_until=clock_timestamp()+interval '60 seconds', attempts=attempts+1 WHERE id=$1
       `, [head.id, lease]);
+      const group = head.format === 'text' ? await this.group(m, head) : [];
       return { ...head, lease_id: lease, attempts: head.attempts + 1,
+        body: [head.body, ...group.map(event => event.body)].join('\n'),
+        last_wamid: group.at(-1)?.wamid ?? head.wamid,
         contact_token: contact.token, id_sesion: contact.id_sesion };
     });
+  }
+
+  /**
+   * En WhatsApp es habitual escribir una idea en varios mensajes seguidos. Los textos que ya
+   * esperan detrás de la cabeza (sin otro formato entre ellos) se responden en el mismo turno.
+   * Solo se agrupa en el primer intento: un reintento conserva exactamente el mismo grupo, de
+   * modo que un turno ya guardado nunca cambia de contenido.
+   */
+  private async group(m: EntityManager, head: { id: string; session_id: string; attempts: number; body: string | null }) {
+    if (head.attempts > 0) {
+      return m.query('SELECT wamid, body FROM whatsapp_event WHERE merged_into=$1 ORDER BY id', [head.id]) as Promise<{ wamid: string; body: string }[]>;
+    }
+    const waiting: { id: string; wamid: string; body: string }[] = await m.query(`
+      SELECT id, wamid, body FROM whatsapp_event
+      WHERE session_id=$1 AND id>$2 AND state='pending' AND attempts=0 AND format='text'
+        AND id < coalesce((
+          SELECT min(id) FROM whatsapp_event WHERE session_id=$1 AND id>$2
+            AND state IN ('pending','processing') AND format<>'text'
+        ), 9223372036854775807)
+      ORDER BY id LIMIT $3
+    `, [head.session_id, head.id, maxGrouped - 1]);
+    const group: typeof waiting = [];
+    let length = head.body?.length ?? 0;
+    for (const event of waiting) {
+      if (length + 1 + event.body.length > maxGroupedChars) break;
+      length += 1 + event.body.length;
+      group.push(event);
+    }
+    if (group.length) {
+      await m.query("UPDATE whatsapp_event SET state='merged', merged_into=$1 WHERE id = ANY($2::bigint[])",
+        [head.id, group.map(event => event.id)]);
+    }
+    return group;
   }
 
   /**
@@ -205,8 +248,13 @@ export class WhatsAppEventsService {
     return Boolean(event);
   }
 
+  /** Cierra el evento cabeza y borra el texto de los mensajes agrupados en él. */
   private async finish(m: EntityManager, id: string, state: 'done' | 'failed' | 'skipped') {
-    await m.query('UPDATE whatsapp_event SET state=$2, lease_id=NULL, lease_until=NULL, body=NULL WHERE id=$1', [id, state]);
+    await m.query(`
+      UPDATE whatsapp_event SET body=NULL, state=CASE WHEN id=$1 THEN $2 ELSE state END,
+        lease_id=NULL, lease_until=NULL
+      WHERE id=$1 OR merged_into=$1
+    `, [id, state]);
   }
 
   async allowed(job: WhatsAppJob, handoff = false, minimumLeaseSeconds = 0) {

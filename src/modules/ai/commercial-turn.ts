@@ -36,11 +36,14 @@ export async function commercialTurn(input: {message:string}, begin:any, catalog
       objeciones?: Record<string, { valor: string; evidencias: { idMensaje: string; fragmento: string }[]; tipo?: string }>;
     } | null = null;
     try {
-    if (!result) {
-      if (!options.apiKey)
-        throw new Error('Proveedor no disponible');
-      result = await negotiate(trusted, options, catalog, true);
-    }
+    const needsInterpretation = !explicitConfirmation && !explicitHuman && !greeting && !paymentOnly;
+    if ((!result || needsInterpretation) && !options.apiKey) throw new Error('Proveedor no disponible');
+    // La respuesta y la interpretación R7 son independientes: se piden a la vez.
+    const [negotiated, interpreted] = await Promise.all([
+      result ?? negotiate(trusted, options, catalog, true),
+      needsInterpretation ? interpretCommercial(input.message, evidencias, options, begin.calificacionAnterior, catalog) : null,
+    ]);
+    result = negotiated;
     if (explicitConfirmation) {
       const current = evidencias[evidencias.length - 1];
       const item = previousFields[confirmationField!];
@@ -51,8 +54,7 @@ export async function commercialTurn(input: {message:string}, begin:any, catalog
     } else if (greeting || paymentOnly) {
       interpretacionR7 = null;
     } else {
-      if (!options.apiKey) throw new Error('Proveedor no disponible');
-      interpretacionR7 = await interpretCommercial(input.message, evidencias, options, begin.calificacionAnterior, catalog);
+      interpretacionR7 = interpreted!;
       const interpretedService = interpretacionR7.campos.servicio?.valor;
       if (interpretedService && !catalog.some(item => item.id === interpretedService)) {
         delete interpretacionR7.campos.servicio;

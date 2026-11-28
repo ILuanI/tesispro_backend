@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { aiEnvironment, structuredAI, AIProviderError } from './ai-provider.js';
+import { aiEnvironment, structuredAI, AIProviderError, geminiThinking } from './ai-provider.js';
 
 const keys = { OPENROUTER_API_KEY: 'or-key', GROQ_API_KEY: 'groq-key', GEMINI_API_KEY: 'gem-key' };
 const chat = (content: string, finish_reason = 'stop') => Response.json({ choices: [{ finish_reason, message: { content } }] });
@@ -21,6 +21,23 @@ describe('Cadena de proveedores', () => {
     expect(options.provider).toBe('gemini');
     expect(options.fallbacks).toEqual([]);
     expect(aiEnvironment({}).apiKey).toBe('');
+  });
+});
+
+describe('Razonamiento de Gemini', () => {
+  it('Gemini 3 usa GEMINI_THINKING_LEVEL (low por defecto); 2.5 Flash sin razonamiento; otros sin cambios', () => {
+    expect(geminiThinking('gemini-3.8-flash')).toEqual({ thinkingLevel: 'low' });
+    expect(geminiThinking('gemini-3.8-flash', 'minimal')).toEqual({ thinkingLevel: 'minimal' });
+    expect(geminiThinking('gemini-2.5-flash')).toEqual({ thinkingBudget: 0 });
+    expect(geminiThinking('gemini-2.5-pro')).toBeUndefined();
+    expect(aiEnvironment({ GEMINI_API_KEY: 'k', GEMINI_THINKING_LEVEL: 'Minimal' }).thinkingLevel).toBe('minimal');
+    expect(aiEnvironment({ GEMINI_API_KEY: 'k', GEMINI_THINKING_LEVEL: 'extremo' }).thinkingLevel).toBeUndefined();
+    expect(aiEnvironment({ GROQ_API_KEY: 'k', GROQ_MODEL: 'm', GEMINI_THINKING_LEVEL: 'high' }).thinkingLevel).toBeUndefined();
+  });
+  it('envía thinkingConfig a Gemini 3', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"ok":true}' }] } }] }));
+    await structuredAI('r', '{}', schema, 'x', { provider: 'gemini', apiKey: 'k', model: 'gemini-3.8-flash', thinkingLevel: 'minimal', fetchImpl });
+    expect(JSON.parse(String(fetchImpl.mock.calls[0][1]!.body)).generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'minimal' });
   });
 });
 

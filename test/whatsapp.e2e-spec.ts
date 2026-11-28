@@ -51,6 +51,7 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
   let worker: WhatsAppWorkerService;
   let agent: AgentsService;
   const send = vi.fn<WhatsAppCloudClient['send']>();
+  const typing = vi.fn<WhatsAppCloudClient['typing']>();
   const aiFetch = vi.fn();
   let background = pauseBackground();
   const settings = {
@@ -79,6 +80,7 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     worker = app.get(WhatsAppWorkerService);
     agent = app.get(AgentsService);
     app.get(WhatsAppCloudClient).send = send;
+    app.get(WhatsAppCloudClient).typing = typing;
     app.get(AiService).options = (_budget, knowledge) => ({
       apiKey: 'synthetic', provider: 'openrouter', model: 'org/model', knowledge, fetchImpl: aiFetch,
     });
@@ -89,6 +91,7 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     if (!db) return;
     for (const [key, value] of Object.entries(settings)) vi.stubEnv(key, value);
     send.mockReset().mockImplementation(async (_to, _body, ref) => ({ kind: 'accepted', id: 'out-' + ref }));
+    typing.mockReset().mockResolvedValue(undefined);
     aiFetch.mockReset().mockImplementation(async (_url: string, options: RequestInit) => {
       const call = JSON.parse(String(options.body));
       // El orquestador elige marketing; cada agente elige su primera herramienta permitida.
@@ -134,8 +137,8 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     expect(await db.query('SELECT id FROM whatsapp_event')).toHaveLength(0);
   });
 
-  it('persists a batch before processing, filters recipients and senders, and runs Tesi only once per event', async () => {
-    const batch = [change([message('a'), message('b'), message('blocked','Hola','10000000003')]),
+  it('persists a batch before processing, filters recipients and senders, and runs Tesi only once per turn', async () => {
+    const batch = [change([message('a'), message('b', '¿Qué servicios ofrecen?'), message('blocked','Hola','10000000003')]),
       change([message('wrong-number')], '98765'), change([message('c','Hola',secondSender)])];
     await webhook(batch).expect(200);
     await webhook(batch).expect(200);
@@ -143,14 +146,18 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     expect((await db.query('SELECT wamid FROM whatsapp_event ORDER BY id')).map((r: { wamid: string }) => r.wamid)).toEqual(['a','b','c']);
     const http = request(app.getHttpServer());
     await http.post('/internal/whatsapp/jobs/process').set('Authorization','Bearer wrong').expect(401);
+    // 'a' y 'b' llegan juntos del mismo remitente: un turno y una respuesta.
     await http.post('/internal/whatsapp/jobs/process').set('Authorization','Bearer ' + workerSecret)
-      .expect(200, { processed: 3 });
-    expect(send).toHaveBeenCalledTimes(3);
+      .expect(200, { processed: 2 });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await db.query(`SELECT e.wamid,e.state,h.wamid AS head FROM whatsapp_event e
+      LEFT JOIN whatsapp_event h ON h.id=e.merged_into ORDER BY e.id`)).toEqual([
+      { wamid: 'a', state: 'done', head: null }, { wamid: 'b', state: 'merged', head: 'a' }, { wamid: 'c', state: 'done', head: null },
+    ]);
     const rows = await db.query(`SELECT e.wamid,t.id_conversacion,c.canal FROM whatsapp_event e
       JOIN turno_tesi t ON t.id_turno=e.turn_id JOIN conversacion c USING(id_conversacion) ORDER BY e.id`);
-    expect(rows).toHaveLength(3);
-    expect(rows[0].id_conversacion).toBe(rows[1].id_conversacion);
-    expect(rows[0].id_conversacion).not.toBe(rows[2].id_conversacion);
+    expect(rows.map((row: { wamid: string }) => row.wamid)).toEqual(['a', 'c']);
+    expect(rows[0].id_conversacion).not.toBe(rows[1].id_conversacion);
     expect(rows.every((row: { canal: string }) => row.canal === 'whatsapp')).toBe(true);
     expect(send.mock.calls[0][1]).toMatch(/Soy Tesi/);
   });
@@ -261,10 +268,13 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
 
   it('caps recoverable attempts and releases the next message in the same conversation', async () => {
     send.mockResolvedValue({ kind: 'retry' });
-    await webhook([change([message('capped'),message('next')])]).expect(200);
-    for (let n = 0; n < 5; n++) {
-      await worker.run();
+    await webhook([change([message('capped')])]).expect(200);
+    await worker.run();
+    // Llega después del primer intento: no se agrupa con el mensaje en reintento.
+    await webhook([change([message('next')])]).expect(200);
+    for (let n = 1; n < 5; n++) {
       await db.query("UPDATE whatsapp_event SET next_attempt_at=now() WHERE wamid='capped'");
+      await worker.run();
     }
     const states = await db.query('SELECT state,attempts FROM whatsapp_event ORDER BY id');
     expect(states).toEqual([{ state: 'failed', attempts: 5 }, { state: 'pending', attempts: 0 }]);
@@ -309,8 +319,9 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
   });
 
   it('acknowledges a human handoff once and suspends automatic replies', async () => {
-    await webhook([change([message('handoff','Quiero hablar con un asesor'),message('after')])]).expect(200);
+    await webhook([change([message('handoff','Quiero hablar con un asesor')])]).expect(200);
     await worker.run();
+    await webhook([change([message('after')])]).expect(200);
     await worker.run();
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][1]).toMatch(/asesor revisará tu solicitud/);
@@ -330,9 +341,11 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
       vigenciaDesde: null, vigenciaHasta: null, version: 1,
     }] as Awaited<ReturnType<PackagesService['authorized']>>);
     try {
-      await webhook([change([message('hello-cost'), message('catalog-cost', '¿Qué servicios ofrecen?'),
-        message('resources-cost', 'Recursos gratuitos'), message('named-cost', 'Quiero saber del Plan Brisa')])]).expect(200);
-      await worker.drain();
+      for (const item of [message('hello-cost'), message('catalog-cost', '¿Qué servicios ofrecen?'),
+        message('resources-cost', 'Recursos gratuitos'), message('named-cost', 'Quiero saber del Plan Brisa')]) {
+        await webhook([change([item])]).expect(200);
+        await worker.drain();
+      }
       expect(send.mock.calls.map(call => call[1])).toEqual([
         expect.stringContaining('Plan Brisa'), expect.stringContaining('Plan Brisa'),
         expect.stringMatching(/recursos publicados/i), expect.stringContaining('servicio publicado'),
@@ -361,7 +374,11 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
   it('live: the negotiator qualifies the sender and moves the contact from buyer to lead in negotiation', async () => {
     vi.stubEnv('WHATSAPP_AI_MODE', 'live');
     const text = 'Quiero contratar análisis estadístico, mi tesis está en desarrollo';
+    let inFlight = 0, maxInFlight = 0;
     aiFetch.mockImplementation(async (_url: string, options: RequestInit) => {
+      inFlight++; maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      inFlight--;
       const call = JSON.parse(String(options.body));
       const name = call.response_format.json_schema.name;
       const input = JSON.parse(call.messages[1].content);
@@ -381,6 +398,8 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     });
     await webhook([change([message('buy', text)])]).expect(200);
     await worker.drain();
+    // La respuesta y la interpretación comercial se piden a la vez.
+    expect(maxInFlight).toBe(2);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][1]).toContain('análisis estadístico');
     const [session] = await db.query('SELECT id_buyer,id_lead FROM whatsapp_session WHERE sender_id=$1', [sender]);
@@ -433,6 +452,73 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     await worker.drain();
     expect(send.mock.calls[0][1]).toContain('preguntas generales');
     expect(await db.query('SELECT state,attempts FROM whatsapp_event')).toEqual([{ state: 'done', attempts: 1 }]);
+  });
+
+  it('groups consecutive texts of a sender into one turn, shows typing once, and stops at other formats', async () => {
+    await webhook([change([message('g1', 'Hola'), message('g2', 'tengo una consulta'), message('g3', 'sobre mi tesis'),
+      { ...message('g4'), type: 'document' }, message('g5', 'Gracias')])]).expect(200);
+    expect(await worker.drain()).toEqual({ processed: 3 });
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls[1][1]).toMatch(/consultas en texto/);
+    expect(await db.query('SELECT wamid,state,body FROM whatsapp_event ORDER BY id')).toEqual([
+      { wamid: 'g1', state: 'done', body: null }, { wamid: 'g2', state: 'merged', body: null },
+      { wamid: 'g3', state: 'merged', body: null }, { wamid: 'g4', state: 'done', body: null },
+      { wamid: 'g5', state: 'done', body: null },
+    ]);
+    const [turn] = await db.query(`SELECT m.contenido FROM whatsapp_event e JOIN turno_tesi t ON t.id_turno=e.turn_id
+      JOIN mensaje m ON m.id_conversacion=t.id_conversacion WHERE e.wamid='g1' ORDER BY m.id_mensaje LIMIT 1`);
+    expect(turn.contenido).toBe('Hola\ntengo una consulta\nsobre mi tesis');
+    // Leído + «escribiendo…» sobre el último mensaje de cada grupo de texto.
+    expect(typing.mock.calls.map(call => call[0])).toEqual(['g3', 'g5']);
+  });
+
+  it('keeps the same group on retry and gives later messages their own turn', async () => {
+    send.mockResolvedValueOnce({ kind: 'retry' });
+    await webhook([change([message('r1', 'Hola'), message('r2', 'una consulta')])]).expect(200);
+    await worker.run();
+    await webhook([change([message('r3', 'otra cosa')])]).expect(200);
+    await db.query('UPDATE whatsapp_event SET next_attempt_at=now()');
+    await worker.run();
+    expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    expect((await db.query("SELECT state FROM whatsapp_event WHERE wamid='r3'"))[0].state).toBe('pending');
+    await worker.run();
+    expect(await db.query('SELECT wamid,state FROM whatsapp_event ORDER BY id')).toEqual([
+      { wamid: 'r1', state: 'done' }, { wamid: 'r2', state: 'merged' }, { wamid: 'r3', state: 'done' },
+    ]);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(typing).toHaveBeenCalledTimes(2);
+  });
+
+  it('caps a group to the 800-character limit of a turn', async () => {
+    await webhook([change([message('l1', 'a'.repeat(500)), message('l2', 'b'.repeat(400)), message('l3', 'c')])]).expect(200);
+    await worker.drain();
+    expect(await db.query('SELECT wamid,state FROM whatsapp_event ORDER BY id')).toEqual([
+      { wamid: 'l1', state: 'done' }, { wamid: 'l2', state: 'done' }, { wamid: 'l3', state: 'merged' },
+    ]);
+  });
+
+  it('live: uses the tool proposed by the orchestrator without a second classification call', async () => {
+    vi.stubEnv('WHATSAPP_AI_MODE', 'live');
+    let proposed = 'catalogo_publico';
+    aiFetch.mockImplementation(async (_url: string, options: RequestInit) => {
+      const call = JSON.parse(String(options.body));
+      const name = call.response_format.json_schema.name;
+      const tools: string[] = call.response_format.json_schema.schema.properties?.tool?.enum ?? [];
+      const value = name === 'agent_route'
+        ? { agents: ['marketing'], clarify: false, tools: { marketing: proposed, cobranza: 'modalidades_publicas', postventa: 'registrar_solicitud' } }
+        : { tool: tools.includes('catalogo_publico') ? 'catalogo_publico' : tools[0] };
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(value) } }] });
+    });
+    const names = () => aiFetch.mock.calls.map(([, options]) => JSON.parse(String(options.body)).response_format.json_schema.name);
+    await webhook([change([message('proposed', 'Necesito orientación para empezar')])]).expect(200);
+    await worker.drain();
+    expect(names()).toEqual(['agent_route']);
+    expect(send.mock.calls[0][1]).toMatch(/soy Tesi/);
+    // Una herramienta fuera del registro de la especialidad no se usa: el agente elige.
+    proposed = 'calificar';
+    await webhook([change([message('unauthorized', 'Necesito orientación para empezar', secondSender)])]).expect(200);
+    await worker.drain();
+    expect(names()).toEqual(['agent_route', 'agent_route', 'agent_marketing']);
   });
 
 });

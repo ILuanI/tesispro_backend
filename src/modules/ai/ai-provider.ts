@@ -24,6 +24,18 @@ export interface AIOptions {
   fallbacks?: Omit<AIOptions, 'fallbacks'>[];
   timeoutMs?: number;
   maxOutputTokens?: number;
+  /** Solo Gemini 3: nivel de razonamiento interno (GEMINI_THINKING_LEVEL, por defecto low). */
+  thinkingLevel?: ThinkingLevel;
+}
+
+export const thinkingLevels = ['minimal', 'low', 'medium', 'high'] as const;
+export type ThinkingLevel = typeof thinkingLevels[number];
+
+/** Gemini 2.5 Flash sin razonamiento; Gemini 3 con el nivel configurado; el resto, sin cambios. */
+export function geminiThinking(model: string, level: ThinkingLevel = 'low') {
+  if (model === 'gemini-2.5-flash') return { thinkingBudget: 0 };
+  if (model.startsWith('gemini-3')) return { thinkingLevel: level };
+  return undefined;
 }
 
 type Env = Record<string, string | boolean | undefined>;
@@ -45,6 +57,10 @@ export function aiEnvironment(env: Env): AIOptions {
     const apiKey = read(`${provider.toUpperCase()}_API_KEY`);
     const model = read(`${provider.toUpperCase()}_MODEL`) || defaultModels[provider] || '';
     if (apiKey && model) chain.push({ provider, apiKey, model });
+  }
+  const level = read('GEMINI_THINKING_LEVEL').toLowerCase();
+  if ((thinkingLevels as readonly string[]).includes(level)) {
+    for (const entry of chain) if (entry.provider === 'gemini') entry.thinkingLevel = level as ThinkingLevel;
   }
   const [primary, ...fallbacks] = chain;
   return primary ? { ...primary, fallbacks } : { provider: order[0] ?? 'gemini', apiKey: '' };
@@ -107,6 +123,7 @@ async function structuredAttempt(instructions: string, input: string, schema: un
   const signal = AbortSignal.timeout(options.timeoutMs || 25_000);
   const doFetch = options.fetchImpl ?? fetch;
   if (provider === 'gemini') {
+    const thinkingConfig = geminiThinking(model, options.thinkingLevel);
     const response = await doFetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST', signal,
       headers: { 'x-goog-api-key': options.apiKey, 'Content-Type': 'application/json' },
@@ -117,7 +134,7 @@ async function structuredAttempt(instructions: string, input: string, schema: un
           maxOutputTokens: options.maxOutputTokens ?? 2048,
           responseMimeType: 'application/json',
           responseJsonSchema: schema,
-          ...(model === 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+          ...(thinkingConfig ? { thinkingConfig } : {}),
         },
       }),
     });

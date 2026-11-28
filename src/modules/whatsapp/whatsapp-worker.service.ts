@@ -56,6 +56,8 @@ export class WhatsAppWorkerService {
     let handoff = job.handoff ?? false;
     if (!reply) {
       if (job.format === 'text') {
+        // Respuesta inmediata al usuario mientras se genera el turno (no se espera).
+        if (job.attempts === 1) void this.cloud.typing(job.last_wamid);
         try {
           // El historial y el estado se leen de la conversación guardada (ver CaptureProfileService.begin).
           const turn = await this.agents.turn({

@@ -69,6 +69,32 @@ export class WhatsAppCloudClient {
     }
   }
 
+  /**
+   * Marca el mensaje como leído y muestra «escribiendo…» mientras Tesi prepara la respuesta.
+   * Meta lo retira al llegar la respuesta o a los 25 s. Es solo una señal: nunca falla el turno.
+   */
+  async typing(messageId: string): Promise<void> {
+    const { version, phone, accessToken, messagingAccount } = this.config.get();
+    try {
+      const response = await fetch(`https://graph.facebook.com/${version}/${phone}/messages`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(5_000),
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          status: 'read',
+          message_id: messageId,
+          ...(messagingAccount ? { messaging_account_id: messagingAccount } : {}),
+          typing_indicator: { type: 'text' },
+        }),
+      });
+      if (!response.ok) this.logger.warn({ event: 'whatsapp_typing', outcome: 'rejected', status: response.status });
+    } catch (error) {
+      this.logger.warn({ event: 'whatsapp_typing', outcome: 'request_error', exception: error instanceof Error ? error.name : 'unknown' });
+    }
+  }
+
   private result(kind: 'retry' | 'failed' | 'ambiguous', detail: Record<string, unknown>): SendResult {
     this.report(kind, detail);
     return { kind };
