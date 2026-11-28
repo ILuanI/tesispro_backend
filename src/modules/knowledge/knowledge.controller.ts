@@ -31,6 +31,8 @@ const validation = new ValidationPipe({ transform: true, whitelist: true, forbid
 export class KnowledgeController {
   constructor(private readonly knowledge: KnowledgeService) {}
   @Get() list() { return this.knowledge.list(); }
+  // Carga la base aprobada (documents/*.md) solo si aún no existe ninguna publicación.
+  @Post('inicializar') initialize() { return this.knowledge.bootstrap(); }
   @Get(':slug') detail(@Param('slug') slug: string) { return this.knowledge.detail(slug); }
   @Patch(':slug/borrador') draft(@Param('slug') slug: string, @Body() dto: DraftDto, @Req() req: AdminRequest) {
     return this.knowledge.draft(slug, dto.revision, dto.markdown, dto.sources, req.admin.idUsuario);
