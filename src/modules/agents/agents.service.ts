@@ -10,6 +10,7 @@ import { askFaq } from '../ai/faq.js';
 import { initialState, requestSchema, stateSchema, proposal, qualifyStage } from '../ai/state.js';
 import { packageServices, publicPackageSchema, type NegotiationService } from '../ai/packages.js';
 import { commercialTurn } from '../ai/commercial-turn.js';
+import { customerText } from '../ai/reply-format.js';
 import { agentIds, registry, localRoute, normalize, authorizeTool, isGreeting, type AgentId } from './registry.js';
 import { selectTool } from './executor.js';
 import { JourneysService } from '../admin/journeys.service.js';
@@ -232,6 +233,8 @@ export class AgentsService {
       const readyToClose = whatsapp && result.readyForHandoff === true && result.state.buyIntent === true;
       const attention=human || result.state.humanRequested || readyToClose ? 'human' : 'active';
       if (attention==='human' && begin.attention!=='derivada' && !requests.length) requests.push({agent:readyToClose ? 'negociador' : 'postventa',content:input.message});
+      // Importes en S/ y sin códigos internos, en todos los canales.
+      result.reply = customerText(result.reply, catalog);
       result.orchestration={version:1,agent,agents,attention};
       if (knowledgeReleaseId) result.knowledgeReleaseId = knowledgeReleaseId;
       budget.remaining();
@@ -290,6 +293,6 @@ export class AgentsService {
     if(tool==='aclarar') return {reply:'¿Qué consulta deseas que revisemos?',requests:[]};
     if (id==='cobranza' && tool==='modalidades_publicas') { authorizeTool(id,'modalidades_publicas'); return {reply:await this.modes(),requests:[]}; }
     authorizeTool(id,'registrar_solicitud');
-    return request(id==='cobranza' ? 'Un asesor revisará tu consulta de pago. Este chat no confirma pagos ni muestra saldos privados.' : 'Un asesor revisará tu solicitud. Los detalles privados de contratos y proyectos requieren verificación de identidad.');
+    return request(id==='cobranza' ? 'Anoté tu consulta de pago. Un asesor te escribirá por este chat para confirmar la modalidad, las fechas y los datos para pagar.\n\nPor seguridad, aquí no se confirman pagos ni se muestran saldos.' : 'Un asesor revisará tu solicitud. Los detalles privados de contratos y proyectos requieren verificación de identidad.');
   }
 }

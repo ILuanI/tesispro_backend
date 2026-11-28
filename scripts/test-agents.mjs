@@ -51,7 +51,7 @@ try {
   const bill=make('Ya pagué mi cuota, revisa mi saldo');
   const registered=await service.turn(bill,hello.token);
   assert.equal(registered.result.orchestration.agent,'cobranza');
-  assert.match(registered.result.reply,/Solicitud registrada/);
+  assert.match(registered.result.reply,/Anoté tu consulta de pago/);assert.doesNotMatch(registered.result.reply,/Solicitud registrada/);
   await service.turn(bill,hello.token);
   assert.equal((await db.query('SELECT * FROM agente_solicitud')).length,1);
   const post=await service.turn(make('Tengo una queja'),hello.token);
@@ -118,9 +118,9 @@ try {
     await page.goto(origin);await page.locator('#tesi-launcher').click();
     await page.locator('#tesi-input').fill('Ya pagué mi cuota');
     await page.locator('#tesi-form').evaluate(form=>form.requestSubmit());
-    await page.waitForFunction(()=>document.querySelector('#tesi-messages')?.textContent?.includes('Solicitud registrada'));
+    await page.waitForFunction(()=>document.querySelector('#tesi-messages')?.textContent?.includes('Anoté tu consulta de pago'));
     await page.reload();await page.locator('#tesi-launcher').click();
-    assert.match(await page.locator('#tesi-messages').innerText(),/Solicitud registrada/);
+    assert.match(await page.locator('#tesi-messages').innerText(),/Anoté tu consulta de pago/);
     const login=await page.request.post(origin+'/api/auth/login',{headers:{Origin:origin},data:{correo:'agents@example.test',password:'agents-browser-test'}});assert.equal(login.status(),200);
     await page.goto(origin+'/admin/agentes');await page.getByRole('heading',{name:'Atención de agentes'}).waitFor();
     await page.getByText('Ya pagué mi cuota',{exact:true}).waitFor();

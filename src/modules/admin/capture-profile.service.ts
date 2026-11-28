@@ -551,8 +551,8 @@ export class CaptureProfileService {
         if (!valid) throw new ConflictException('Reserva vencida. Reintenta el turno.');
         if (valid.estado === 'derivada' && result.orchestration?.attention !== 'human') throw new ConflictException('La atencion paso a un asesor.');
         for (const request of requests) {
-          const [saved] = await m.query('INSERT INTO agente_solicitud(id_turno,id_conversacion,agente,contenido) VALUES($1,$2,$3,$4) ON CONFLICT(id_turno,agente) DO UPDATE SET id_turno=excluded.id_turno RETURNING id_solicitud', [dto.idTurno,turn.id_conversacion,request.agent,request.content]);
-          result.reply += `\nSolicitud registrada: ${saved.id_solicitud}.`;
+          // El número de solicitud es interno: el cliente solo ve la respuesta de Tesi.
+          await m.query('INSERT INTO agente_solicitud(id_turno,id_conversacion,agente,contenido) VALUES($1,$2,$3,$4) ON CONFLICT(id_turno,agente) DO UPDATE SET id_turno=excluded.id_turno', [dto.idTurno,turn.id_conversacion,request.agent,request.content]);
         }
         if (result.orchestration?.attention === 'human') {
           await m.query("UPDATE conversacion SET estado='derivada' WHERE id_conversacion=$1", [turn.id_conversacion]);

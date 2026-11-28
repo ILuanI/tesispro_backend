@@ -1,16 +1,22 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AgentsService, errorSummary } from '../agents/agents.service.js';
 import { initialState } from '../ai/state.js';
+import { customerText, whatsappFormat } from '../ai/reply-format.js';
 import { WhatsAppCloudClient } from './whatsapp-cloud.client.js';
 import { senderAllowed, WhatsAppConfig } from './whatsapp.config.js';
 import { WhatsAppEventsService } from './whatsapp-events.service.js';
 
-/** Texto que se envía por WhatsApp: la respuesta de Tesi y, si existe, la propuesta preliminar. */
-export function whatsappText(result: { reply: string; proposal?: { name?: string; text?: string; condition?: string } | null }) {
+/**
+ * Texto que se envía por WhatsApp: la respuesta de Tesi y, si existe, la propuesta preliminar,
+ * con importes en S/, sin códigos internos, párrafos cortos y paquetes en negrita.
+ */
+export function whatsappText(result: { reply: string; proposal?: { name?: string; text?: string; condition?: string } | null;
+  catalog?: readonly { id: string; name: string }[] }) {
   const proposal = result.proposal?.text
     ? `\n\nPropuesta preliminar: ${result.proposal.name ? `${result.proposal.name} — ` : ''}${result.proposal.text}.${result.proposal.condition ? `\n${result.proposal.condition}` : ''}`
     : '';
-  return (result.reply + proposal).slice(0, 4000);
+  const catalog = result.catalog ?? [];
+  return whatsappFormat(customerText(result.reply + proposal, catalog), catalog.map(item => item.name)).slice(0, 4000);
 }
 
 @Injectable()
