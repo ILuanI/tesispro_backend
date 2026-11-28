@@ -41,7 +41,8 @@ export async function commercialTurn(input: {message:string}, begin:any, catalog
     // La respuesta y la interpretación R7 son independientes: se piden a la vez.
     const [negotiated, interpreted] = await Promise.all([
       result ?? negotiate(trusted, options, catalog, true),
-      needsInterpretation ? interpretCommercial(input.message, evidencias, options, begin.calificacionAnterior, catalog) : null,
+      // Extraer datos citados no requiere el conocimiento del negocio: solo la respuesta lo recibe.
+      needsInterpretation ? interpretCommercial(input.message, evidencias, { ...options, knowledge: undefined }, begin.calificacionAnterior, catalog) : null,
     ]);
     result = negotiated;
     if (explicitConfirmation) {

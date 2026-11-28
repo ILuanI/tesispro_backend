@@ -224,7 +224,7 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     const { initialState } = await import('../src/modules/ai/state.js');
     const turn = await agent.turn({ idTurno: job.turn_id, message: job.body, history: [], state: initialState() },
       job.contact_token, 'whatsapp');
-    expect(turn.result?.reply).toMatch(/Soy Tesi/);
+    expect(turn.result?.reply).toMatch(/soy Tesi/i);
     await db.query("UPDATE whatsapp_event SET lease_until=now()-interval '1 second' WHERE id=$1", [job.id]);
     await worker.run();
     expect(send).toHaveBeenCalledExactlyOnceWith(sender, turn.result.reply, job.turn_id);
@@ -519,6 +519,35 @@ describe.skipIf(!dbUrl)('WhatsApp with isolated PostgreSQL and simulated Meta', 
     await webhook([change([message('unauthorized', 'Necesito orientación para empezar', secondSender)])]).expect(200);
     await worker.drain();
     expect(names()).toEqual(['agent_route', 'agent_route', 'agent_marketing']);
+  });
+
+  it('live: greetings skip AI, budget and knowledge; only the answering call receives business knowledge', async () => {
+    vi.stubEnv('WHATSAPP_AI_MODE', 'live');
+    aiFetch.mockImplementation(async (_url: string, options: RequestInit) => {
+      const call = JSON.parse(String(options.body));
+      const name = call.response_format.json_schema.name;
+      const value = name === 'agent_route' ? { agents: ['marketing'], clarify: false }
+        : name === 'agent_marketing' ? { tool: 'faq' }
+        : { status: 'answered', answer: 'La atención es virtual e individual.', sourceIds: [7], documentIds: [] };
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(value) } }] });
+    });
+    const usage = async () => Number((await db.query('SELECT count(*) AS n FROM knowledge_usage'))[0].n);
+    const before = await usage();
+    await webhook([change([message('greet', 'Hola buen día')])]).expect(200);
+    await worker.drain();
+    expect(send.mock.calls[0][1]).toMatch(/soy Tesi[\s\S]*etapa/i);
+    expect(aiFetch).not.toHaveBeenCalled();
+    expect(await db.query('SELECT calls FROM whatsapp_ai_budget')).toEqual([]);
+    expect(await usage()).toBe(before);
+
+    await webhook([change([message('where', '¿En qué modalidad atienden?', secondSender)])]).expect(200);
+    await worker.drain();
+    const calls = aiFetch.mock.calls.map(([, options]) => JSON.parse(String(options.body)));
+    expect(calls.map(call => call.response_format.json_schema.name)).toEqual(['agent_route', 'agent_marketing', 'faq_answer']);
+    const knowledgeIn = calls.map(call => 'contexto_negocio' in JSON.parse(call.messages[1].content));
+    expect(knowledgeIn).toEqual([false, false, true]);
+    expect(send.mock.calls[1][1]).toBe('La atención es virtual e individual.');
+    expect(await usage()).toBe(before + 1);
   });
 
 });

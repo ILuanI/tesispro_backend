@@ -49,7 +49,7 @@ FAQ utiliza encabezados estables:
 Respuesta confirmada que puede comunicarse.
 ```
 
-Se admiten hasta 40 entradas, cada una con un identificador único y respuesta no vacía. Conserva el número al actualizar el mismo tema; para otro tema, utiliza un identificador nuevo. Los IDs de las diez preguntas iniciales conservan su orientación general de pregrado, posgrado, avance, observaciones, estadística, universidad, modalidad, proceso, componentes y contacto inicial.
+Se admiten hasta 40 entradas, cada una con un identificador único y respuesta no vacía. Conserva el número al actualizar el mismo tema; para otro tema, utiliza un identificador nuevo. Los IDs 1 a 10 conservan su tema original (pregrado, posgrado, avance, observaciones, estadística, universidad, modalidad, proceso, componentes y contacto inicial). La versión 2 amplía la FAQ a 25 entradas curadas desde `plan-de-negocio.md`: evaluación gratuita, autoría, aprobación, herramientas, investigación cualitativa, citas, similitud, sustentación, duración, disponibilidad, pagos, confidencialidad, entregables, horario de reuniones y áreas.
 
 ## Integración y autoridad
 
@@ -57,6 +57,8 @@ Se admiten hasta 40 entradas, cada una con un identificador único y respuesta n
 - Un turno conserva su publicación y sus reintentos la reutilizan. Publicar durante una consulta no mezcla versiones. Un nuevo turno obtiene el conjunto vigente.
 - `knowledge_usage` guarda clave de turno, operación, agente y publicación. No duplica mensajes, perfiles ni credenciales.
 - Las reglas del código y las validaciones de herramientas siguen siendo obligatorias. Los documentos se incluyen como datos de referencia dentro de la solicitud, nunca como nuevas instrucciones de sistema.
+- El conocimiento se consulta solo cuando se redacta una respuesta. Los saludos se responden con la presentación, sin IA, sin cupo diario y sin documentos; el orquestador, la elección de herramienta y la interpretación comercial (extracción de datos) no reciben documentos. Lo reciben la FAQ, el agente académico y la respuesta del negociador. La decisión es de la aplicación, no del modelo: no se añade una llamada extra para «buscar» información.
+- Los documentos se curan desde `plan-de-negocio.md` con información orientada al cliente. Lo que el plan marca como pendiente de validación (contactos, sede, RUC, equipo, tarifas históricas, medios de pago concretos) y el material interno (plataforma, indicadores, finanzas, transcripciones) no se publica.
 - El enrutador usa el registro fijo de especialidades. Cada agente recibe perfil y especialidad; marketing y académico pueden recibir además FAQ. El generador de propuestas recibe contexto de negociación, conservando sus restricciones actuales sobre importes, garantías y entregables.
 - Precios, componentes, condiciones y modalidades de pago proceden del catálogo y servicios autorizados; disponibilidad procede del calendario. Los Markdown no pueden autorizar descuentos ni confirmar pagos.
 - El contexto se obtiene dentro de NestJS; `POST /internal/knowledge/context` (protegido por el secreto del puente) ya no lo usa el frontend. No se recurre a la copia histórica de FAQ para completar datos ausentes.

@@ -33,7 +33,7 @@ try {
   assert.equal((await knowledge.bootstrap()).created, false);
   const snapshot = await knowledge.snapshot(); assert.equal(snapshot.documents.length, 7);
   assert.ok(!snapshot.documents.some(d => /S\/\s*\d|20608945123|San Isidro|Trujillo/.test(d.markdown)));
-  assert.equal(parseKnowledgeFaq(snapshot.documents.find(d => d.slug === 'faq').markdown).length, 10);
+  assert.equal(parseKnowledgeFaq(snapshot.documents.find(d => d.slug === 'faq').markdown).length, 25);
   assert.throws(() => parseKnowledgeFaq('# FAQ\n## 1. A\nAnswer\n## 1. B\nAnswer'));
   for (const agent of ['marketing','negociador','cobranza','academico','postventa']) {
     assert.deepEqual(selectKnowledge(snapshot, agent).documents.map(d => d.slug), ['business-profile', agent]);
@@ -146,7 +146,9 @@ try {
     assert.equal(turn.status,200, await turn.clone().text());
     const turnData = await turn.json();
     assert.equal(turnData.catalog.find(c=>c.code==='knowledge-demo').minPrice, Number(packageDto.precioFijo));
-    assert.ok(calls.some(c => c.request.response_format.json_schema.name === 'tesi_comercial' && c.input.contexto_negocio?.agent === 'negociador'));
+    // El negociador consulta el conocimiento al redactar la respuesta; la extracción de datos no lo necesita.
+    assert.ok(calls.some(c => c.request.response_format.json_schema.name === 'tesi_conversation' && c.input.contexto_negocio?.agent === 'negociador'));
+    assert.ok(calls.filter(c => c.request.response_format.json_schema.name === 'tesi_comercial').every(c => !c.input.contexto_negocio));
   }
   assert.equal((await knowledge.snapshot()).releaseId,beforePriceChange);
   // Missing publication cannot activate the old FAQ as an implicit fallback.

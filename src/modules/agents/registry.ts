@@ -11,13 +11,29 @@ export function authorizeTool(agent: AgentId, tool: string) {
   if (!registry[agent].tools.includes(tool)) throw new Error('Herramienta no autorizada');
 }
 export const normalize = (s:string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+
+const greetingWords = new Set(['hola','holi','holis','ola','alo','hey','buenas','buenos','buen','buena','dia','dias','tarde','tardes','noche','noches',
+  'que','tal','como','estas','esta','estan','saludos','gracias','muchas','mil','ok','okay','vale','tesi','senor','senorita','amigo','amiga']);
+/**
+ * Saludo o agradecimiento sin otra consulta (\u00abHola buen d\u00eda\u00bb, \u00abhola?\u00bb, \u00abbuenas tardes, \u00bfc\u00f3mo est\u00e1s?\u00bb).
+ * Se responde con la presentaci\u00f3n, sin IA ni conocimiento del negocio.
+ */
+export function isGreeting(message:string) {
+  const words = normalize(message).replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 6 && words.every(word => greetingWords.has(word))
+    && words.some(word => !['que','tal','como','estas','esta','estan','ok','okay','vale','mil'].includes(word));
+}
+
 export function localRoute(message:string): AgentId[] | null {
   const t=normalize(message), found:AgentId[]=[];
   if (/\b(pague|pagado|comprobante|saldo|deuda|cuota|cuotas|financiamiento|formas de pago|modalidades de pago)\b/.test(t)) found.push('cobranza');
   if (/\b(contratar|precio|descuento|cotizacion|ampliar|paquete)\b/.test(t)) found.push('negociador');
-  if (/\b(reclamo|queja|incidencia|insatisfecho|seguimiento|mi contrato|mi proyecto)\b/.test(t)) found.push('postventa');
+  // «mi proyecto» es un proyecto contratado; «mi proyecto de tesis» suele ser un prospecto describiendo su etapa.
+  if (/\b(reclamo|queja|incidencia|insatisfecho|seguimiento|mi contrato|mi proyecto(?! de (tesis|investigacion)))\b/.test(t)) found.push('postventa');
   if (/\b(hipotesis|muestra|metodologia|normas apa|marco teorico)\b/.test(t)) found.push('academico');
   if (found.length) return found;
-  if (/^(hola|buenos dias|buenas tardes|buenas noches|gracias)[.! ]*$/.test(t) || /que servicios|informacion general|recursos gratuitos/.test(t)) return ['marketing'];
+  if (isGreeting(message) || /que servicios|informacion general|recursos gratuitos|\bq(ue)? (haces|hacen|ofreces|ofrecen)\b|a que se dedican|quien eres|\bq(ue)? informacion/.test(t)) return ['marketing'];
+  // Pedir ayuda con la tesis es buscar un servicio: el negociador entiende la necesidad y orienta.
+  if (/\b(ayuda|ayudar|ayudarme|asesoria|apoyo|acompanamiento|orientacion)\b.{0,30}\b(tesis|investigacion|proyecto de tesis)\b/.test(t)) return ['negociador'];
   return null;
 }
