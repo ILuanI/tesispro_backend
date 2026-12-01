@@ -241,7 +241,9 @@ export class AgentsService {
       result.reply = customerText(result.reply, catalog);
       result.orchestration={version:1,agent,agents,attention};
       if (knowledgeReleaseId) result.knowledgeReleaseId = knowledgeReleaseId;
-      budget.remaining();
+      // En WhatsApp ya hay una respuesta (de la IA o por reglas): agotar el presupuesto no debe
+      // descartarla. La reserva del turno (30 s) se sigue validando al guardar.
+      if (!whatsapp) budget.remaining();
       const saved=await this.capture.finish(begin.token,{idTurno:input.idTurno,mensaje:input.message,respuesta:result.reply,resultadoJson:JSON.stringify(result)},begin.reservation,requests);
       await this.db.query("UPDATE agente_ejecucion SET agente=$2,version=$3,estado='completado',duracion_ms=$4,actualizado_en=now() WHERE id_turno=$1",[input.idTurno,agent,registry[agent].version,Date.now()-started]).catch(()=>undefined);
       console.info('[agents]',JSON.stringify({agent,durationMs:Date.now()-started,status:'completed'}));
