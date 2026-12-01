@@ -5,7 +5,7 @@ import { CaptureProfileService } from '../admin/capture-profile.service.js';
 import { PackagesService } from '../admin/packages.service.js';
 import { PaymentSchedulesService } from '../admin/payment-schedules.service.js';
 import { AiService, TurnBudget } from '../ai/ai.service.js';
-import { structuredAI, type AIOptions } from '../ai/ai-provider.js';
+import { aiErrorSummary, structuredAI, type AIOptions } from '../ai/ai-provider.js';
 import { askFaq } from '../ai/faq.js';
 import { initialState, requestSchema, stateSchema, proposal, qualifyStage } from '../ai/state.js';
 import { packageServices, publicPackageSchema, type NegotiationService } from '../ai/packages.js';
@@ -227,6 +227,7 @@ export class AgentsService {
         } catch (error) {
           // En WhatsApp siempre se responde: si la IA falla se usa la respuesta por reglas.
           if (!whatsapp) throw error;
+          this.logger.warn({ event: 'agent_turn', outcome: 'ai_fallback', channel, agent, agents, ms: Date.now() - started, ...aiErrorSummary(error) });
           requests.length = 0;
           result = { ...base, reply: await this.whatsappLocalReply(input.message, catalog) };
           agents = ['marketing'];

@@ -1,4 +1,19 @@
+import { Logger } from '@nestjs/common';
 import type { KnowledgeContext } from '../knowledge/knowledge.types.js';
+
+const logger = new Logger('AIProvider');
+
+/** Datos del error de IA aptos para logs: tipo, categoría y mensaje corto (nunca claves ni contenido del usuario). */
+export function aiErrorSummary(error: unknown) {
+  const value = error as { name?: unknown; message?: unknown; httpStatus?: unknown; category?: unknown; provider?: unknown } | null;
+  return {
+    exception: typeof value?.name === 'string' ? value.name : 'unknown',
+    ...(typeof value?.message === 'string' ? { message: value.message.slice(0, 160) } : {}),
+    ...(typeof value?.httpStatus === 'number' ? { httpStatus: value.httpStatus } : {}),
+    ...(typeof value?.category === 'string' ? { category: value.category } : {}),
+    ...(typeof value?.provider === 'string' ? { provider: value.provider } : {}),
+  };
+}
 
 export const aiProviders = ['openrouter', 'groq', 'gemini'] as const;
 export type AIProvider = typeof aiProviders[number];
@@ -95,13 +110,19 @@ export async function structuredAI(instructions: string, input: string, schema: 
   if (!attempts.length) throw new AIProviderError(options.provider, 401, 'authentication');
   const deadline = Date.now() + (options.timeoutMs || 25_000);
   for (let i = 0; i < attempts.length; i++) {
+    const started = Date.now();
+    const timeoutMs = Math.max(1, Math.floor((deadline - Date.now()) / (attempts.length - i)));
+    const trace = { event: 'ai_attempt', call: name, provider: attempts[i].provider, model: attempts[i].model, attempt: i + 1, of: attempts.length, timeoutMs };
     try {
-      return await structuredAttempt(instructions, input, schema, name, {
+      const result = await structuredAttempt(instructions, input, schema, name, {
         ...attempts[i], fetchImpl: attempts[i].fetchImpl || options.fetchImpl,
         maxOutputTokens: attempts[i].maxOutputTokens ?? options.maxOutputTokens,
-        timeoutMs: Math.max(1, Math.floor((deadline - Date.now()) / (attempts.length - i))),
+        timeoutMs,
       });
+      logger.log({ ...trace, outcome: 'ok', ms: Date.now() - started });
+      return result;
     } catch (error) {
+      logger.warn({ ...trace, outcome: 'failed', ms: Date.now() - started, ...aiErrorSummary(error) });
       // Un rechazo del modelo no se reintenta. Otros errores pasan al siguiente proveedor,
       // porque cada uno admite modelos y parámetros distintos.
       if (error instanceof AIRefusalError || i === attempts.length - 1 || Date.now() >= deadline) throw error;
