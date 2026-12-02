@@ -3,15 +3,21 @@ import type { KnowledgeContext } from '../knowledge/knowledge.types.js';
 
 const logger = new Logger('AIProvider');
 
+/** Recorta el texto de un error y tapa cualquier token o clave que pudiera incluir. */
+export function redact(text: string) {
+  return text.replace(/(sk-[\w-]{8,}|gsk_[\w-]{8,}|AIza[\w-]{8,}|Bearer\s+\S+|key[=:]\s*\S+)/gi, '[redactado]').slice(0, 300);
+}
+
 /** Datos del error de IA aptos para logs: tipo, categoría y mensaje corto (nunca claves ni contenido del usuario). */
 export function aiErrorSummary(error: unknown) {
-  const value = error as { name?: unknown; message?: unknown; httpStatus?: unknown; category?: unknown; provider?: unknown } | null;
+  const value = error as { name?: unknown; message?: unknown; httpStatus?: unknown; category?: unknown; provider?: unknown; detail?: unknown } | null;
   return {
     exception: typeof value?.name === 'string' ? value.name : 'unknown',
     ...(typeof value?.message === 'string' ? { message: value.message.slice(0, 160) } : {}),
     ...(typeof value?.httpStatus === 'number' ? { httpStatus: value.httpStatus } : {}),
     ...(typeof value?.category === 'string' ? { category: value.category } : {}),
     ...(typeof value?.provider === 'string' ? { provider: value.provider } : {}),
+    ...(typeof value?.detail === 'string' && value.detail ? { detail: value.detail } : {}),
   };
 }
 
@@ -24,6 +30,8 @@ export class AIProviderError extends Error {
     public httpStatus: number,
     public category: 'quota' | 'authentication' | 'billing' | 'model' | 'request' | 'unavailable',
     public quotaLimits: number[] = [],
+    /** Motivo que da el proveedor, recortado y sin nada que parezca una clave (solo para logs). */
+    public detail = '',
   ) {
     super(`AI provider ${category} (HTTP ${httpStatus})`);
     this.name = 'AIProviderError';
@@ -89,9 +97,13 @@ async function providerError(response: Response, provider: AIProvider): Promise<
     : response.status === 401 || response.status === 403 || /API_KEY_INVALID|API key not valid/i.test(JSON.stringify(data.error?.details ?? []) + message) ? 'authentication'
     : response.status === 404 ? 'model'
     : response.status >= 500 ? 'unavailable' : 'request';
-  // Solo datos numéricos; nunca se conserva el mensaje original que podría incluir secretos.
+  // Del mensaje original solo se guardan los límites numéricos y un detalle saneado para logs (ver redact).
   const quotaLimits = response.status === 429 ? [...message.matchAll(/limit:\s*(\d+)/gi)].map(match => Number(match[1])) : [];
-  throw new AIProviderError(provider, response.status, category, quotaLimits);
+  const code = typeof data.error?.code === 'string' ? `${data.error.code}: ` : '';
+  // OpenRouter suele envolver el error real del proveedor final en metadata.raw.
+  const raw = data.error?.metadata?.raw;
+  const upstream = typeof raw === 'string' ? ` | ${raw}` : raw ? ` | ${JSON.stringify(raw)}` : '';
+  throw new AIProviderError(provider, response.status, category, quotaLimits, redact(code + message + upstream));
 }
 
 class AIRefusalError extends Error {

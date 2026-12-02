@@ -15,13 +15,18 @@ const number = String.raw`(\d[\d.,]*\d|\d)`;
  * Para todos los canales: importes en soles con «S/» (nunca «PEN») y sin los códigos
  * internos del catálogo, como «(paquete-5)».
  */
-export function customerText(text: string, catalog: readonly { id: string }[] = []) {
+export function customerText(text: string, catalog: readonly { id: string; name?: string }[] = []) {
   let out = text
     .replace(new RegExp(String.raw`\bPEN\s*` + number, 'g'), (_, n: string) => `S/ ${amount(n)}`)
     .replace(new RegExp(number + String.raw`\s*(?:PEN|soles)\b`, 'gi'), (_, n: string) => `S/ ${amount(n)}`)
     .replace(new RegExp(String.raw`S/\s*` + number, 'g'), (_, n: string) => `S/ ${amount(n)}`);
-  for (const { id } of catalog) {
-    if (id) out = out.replace(new RegExp(String.raw`\s*\((?:c[oó]digo:?\s*)?` + escape(id) + String.raw`\)`, 'gi'), '');
+  for (const { id, name } of catalog) {
+    if (!id) continue;
+    // Los modelos a veces escriben el guion como no separable (‑) u otra raya tipográfica.
+    const code = escape(id).replace(/-/g, '[-‐‑‒–—]\\s*');
+    out = out.replace(new RegExp(String.raw`\s*\((?:c[oó]digo:?\s*)?` + code + String.raw`\)`, 'gi'), '');
+    // Código suelto en el texto: se sustituye por el nombre comercial.
+    if (name) out = out.replace(new RegExp(String.raw`\b` + code + String.raw`\b`, 'gi'), name);
   }
   return out;
 }

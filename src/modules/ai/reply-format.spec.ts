@@ -16,6 +16,13 @@ describe('Texto para el cliente', () => {
     expect(customerText('el paquete "Desarrollo de tesis" (paquete-5) es el más adecuado', catalog))
       .toBe('el paquete "Desarrollo de tesis" es el más adecuado');
   });
+  it('quita el código aunque use un guion tipográfico o vaya suelto', () => {
+    expect(customerText('el paquete Inicio de investigación (paquete‑4) incluye la matriz', catalog))
+      .toBe('el paquete Inicio de investigación incluye la matriz');
+    expect(customerText('te recomiendo el paquete–4 para empezar', catalog))
+      .toBe('te recomiendo el Inicio de investigación para empezar');
+    expect(customerText('elige paquete-5.', catalog)).toBe('elige Desarrollo de tesis.');
+  });
 });
 
 describe('Formato de WhatsApp', () => {
